@@ -41,9 +41,23 @@ pnpm start
 Example
 ```bash
 docker build -t pfsense-dhcp-dashboard .
-docker run -p 127.0.0.1:3000:3000 \
+docker run -p 0.0.0.0:3000:3000 \
   -e PFSENSE_BASE_URL=pfsense-api-url \
   -e PFSENSE_API_KEY=your-api-key \
+  pfsense-dhcp-dashboard
+```
+
+`LOCAL_ONLY_ALLOWED_IPS`로 접근 허용 대상을 추가할 수 있습니다.
+
+- 단일 IP: `192.168.0.2`
+- CIDR: `192.168.0.0/24`
+- 혼합: `192.168.0.2,192.168.20.0/24`
+
+```bash
+docker run -p 0.0.0.0:3000:3000 \
+  -e PFSENSE_BASE_URL=pfsense-api-url \
+  -e PFSENSE_API_KEY=your-api-key \
+  -e LOCAL_ONLY_ALLOWED_IPS=192.168.0.2,192.168.0.0/24 \
   pfsense-dhcp-dashboard
 ```
 

@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import dns from 'node:dns/promises';
+import { BlockList, isIP } from 'node:net';
 import next from 'next';
 
 const port = Number.parseInt(process.env.PORT ?? '3000', 10);
@@ -11,28 +12,8 @@ if (!Number.isFinite(port) || port <= 0) {
   throw new Error('Invalid PORT value');
 }
 
-const localOnlyAllowedIps = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-
-const configuredAllowList = (process.env.LOCAL_ONLY_ALLOWED_IPS ?? '')
-  .split(',')
-  .map((value) => value.trim())
-  .filter((value) => value.length > 0);
-
-for (const value of configuredAllowList) {
-  localOnlyAllowedIps.add(value);
-}
-
-if (allowDockerGateway) {
-  localOnlyAllowedIps.add('172.17.0.1');
-  localOnlyAllowedIps.add('::ffff:172.17.0.1');
-
-  const result = await dns.lookup('host.docker.internal').catch(() => null);
-
-  if (result) {
-    localOnlyAllowedIps.add(result.address);
-    localOnlyAllowedIps.add(`::ffff:${result.address}`);
-  }
-}
+const localOnlyAllowedRules = new Set();
+const localOnlyAllowList = new BlockList();
 
 function normalizeIp(value) {
   if (!value) {
@@ -42,15 +23,121 @@ function normalizeIp(value) {
   return value.replace(/%.+$/, '');
 }
 
+function addAllowedAddress(value) {
+  const address = normalizeIp(value);
+  const family = isIP(address);
+
+  if (family === 4) {
+    localOnlyAllowList.addAddress(address, 'ipv4');
+    localOnlyAllowedRules.add(address);
+    return;
+  }
+
+  if (family === 6) {
+    localOnlyAllowList.addAddress(address, 'ipv6');
+    localOnlyAllowedRules.add(address);
+    return;
+  }
+
+  console.warn('Ignoring invalid allow-list IP entry', { value: address });
+}
+
+function addAllowedSubnet(network, prefixLength) {
+  const normalizedNetwork = normalizeIp(network);
+  const family = isIP(normalizedNetwork);
+
+  if (family === 0) {
+    console.warn('Ignoring invalid allow-list CIDR network', { value: network });
+    return;
+  }
+
+  const maxPrefix = family === 4 ? 32 : 128;
+
+  if (!Number.isInteger(prefixLength) || prefixLength < 0 || prefixLength > maxPrefix) {
+    console.warn('Ignoring invalid allow-list CIDR prefix', {
+      value: `${normalizedNetwork}/${String(prefixLength)}`,
+      maxPrefix,
+    });
+    return;
+  }
+
+  localOnlyAllowList.addSubnet(normalizedNetwork, prefixLength, family === 4 ? 'ipv4' : 'ipv6');
+  localOnlyAllowedRules.add(`${normalizedNetwork}/${String(prefixLength)}`);
+}
+
+function addConfiguredAllowEntry(value) {
+  const entry = normalizeIp(value);
+
+  if (!entry) {
+    return;
+  }
+
+  if (!entry.includes('/')) {
+    addAllowedAddress(entry);
+    return;
+  }
+
+  const [network, prefix, extra] = entry.split('/');
+
+  if (!network || !prefix || extra !== undefined) {
+    console.warn('Ignoring invalid allow-list entry', { value: entry });
+    return;
+  }
+
+  const parsedPrefix = Number.parseInt(prefix, 10);
+
+  if (String(parsedPrefix) !== prefix) {
+    console.warn('Ignoring invalid allow-list CIDR prefix', { value: entry });
+    return;
+  }
+
+  addAllowedSubnet(network, parsedPrefix);
+}
+
+addAllowedAddress('127.0.0.1');
+addAllowedAddress('::1');
+addAllowedAddress('::ffff:127.0.0.1');
+
+const configuredAllowList = (process.env.LOCAL_ONLY_ALLOWED_IPS ?? '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter((value) => value.length > 0);
+
+for (const value of configuredAllowList) {
+  addConfiguredAllowEntry(value);
+}
+
+if (allowDockerGateway) {
+  addAllowedAddress('172.17.0.1');
+  addAllowedAddress('::ffff:172.17.0.1');
+
+  const result = await dns.lookup('host.docker.internal').catch(() => null);
+
+  if (result) {
+    addAllowedAddress(result.address);
+    addAllowedAddress(`::ffff:${result.address}`);
+  }
+}
+
 function isAllowedRemoteAddress(value) {
   const address = normalizeIp(value);
 
-  if (localOnlyAllowedIps.has(address)) {
-    return true;
+  if (!address) {
+    return false;
   }
 
-  if (address.startsWith('::ffff:')) {
-    return localOnlyAllowedIps.has(address.slice(7));
+  const candidates = address.startsWith('::ffff:') ? [address, address.slice(7)] : [address];
+
+  for (const candidate of candidates) {
+    const family = isIP(candidate);
+
+    if (family === 4 && localOnlyAllowList.check(candidate, 'ipv4')) {
+      return true;
+    }
+
+    if (family === 6 && localOnlyAllowList.check(candidate, 'ipv6')) {
+      return true;
+    }
   }
 
   return false;
@@ -111,7 +198,7 @@ console.log('Local-only server started', {
   hostname,
   port,
   allowDockerGateway,
-  allowedIps: Array.from(localOnlyAllowedIps),
+  allowedRules: Array.from(localOnlyAllowedRules),
 });
 
 server.listen(port, hostname);
