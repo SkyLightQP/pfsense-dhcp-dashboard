@@ -20,6 +20,11 @@ type RefreshInterval = 0 | 10 | 30 | 60 | 120;
 type SortKey = 'type' | 'ip' | 'mac' | 'hostname' | 'iface' | 'description' | 'status' | 'leaseEnd';
 type SortDirection = 'asc' | 'desc';
 type SortState = { key: SortKey; direction: SortDirection };
+type EnrichedClient = {
+  client: DashboardClient;
+  connectivity: ConnectivityState;
+  searchText: string;
+};
 
 const defaultSortState: SortState = { key: 'type', direction: 'asc' };
 const typeSortOrder: Record<DashboardClient['type'], number> = {
@@ -33,7 +38,7 @@ const statusSortOrder: Record<ConnectivityState, number> = {
 };
 const refreshIntervalStorageKey = 'pfsense-dashboard-refresh-interval';
 const TopologyGraph = dynamic(
-  () => import('@/src/components/topology/topology-graph').then((module) => module.TopologyGraph),
+  () => import('@/src/components/dashboard/dhcp-topology').then((module) => module.DhcpTopology),
   {
     ssr: false,
     loading: () => <Skeleton className="h-[520px] w-full rounded-b-lg md:h-[620px]" />,
@@ -87,23 +92,32 @@ function compareByDefaultOrder(a: DashboardClient, b: DashboardClient): number {
   return compareNullableString(a.mac, b.mac);
 }
 
-function compareBySortKey(a: DashboardClient, b: DashboardClient, key: SortKey): number {
+function enrichClient(client: DashboardClient): EnrichedClient {
+  return {
+    client,
+    connectivity: deriveConnectivityState(client.activeStatus, client.onlineStatus, client.type),
+    searchText: [client.ip, client.mac, client.hostname, client.iface].join(' ').toLowerCase(),
+  };
+}
+
+function compareBySortKey(a: EnrichedClient, b: EnrichedClient, key: SortKey): number {
   if (key === 'type') {
-    return compareByDefaultOrder(a, b);
+    return compareByDefaultOrder(a.client, b.client);
   }
 
   if (key === 'status') {
-    const left = deriveConnectivityState(a.activeStatus, a.onlineStatus, a.type);
-    const right = deriveConnectivityState(b.activeStatus, b.onlineStatus, b.type);
-    const order = statusSortOrder[left] - statusSortOrder[right];
+    const order = statusSortOrder[a.connectivity] - statusSortOrder[b.connectivity];
     if (order !== 0) {
       return order;
     }
 
-    return compareNullableString(a.activeStatus ?? a.onlineStatus, b.activeStatus ?? b.onlineStatus);
+    return compareNullableString(
+      a.client.activeStatus ?? a.client.onlineStatus,
+      b.client.activeStatus ?? b.client.onlineStatus,
+    );
   }
 
-  return compareNullableString(a[key], b[key]);
+  return compareNullableString(a.client[key], b.client[key]);
 }
 
 function TypeBadge({ type }: { type: DashboardClient['type'] }) {
@@ -294,15 +308,17 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const refreshLockRef = useRef(false);
 
+  const enrichedClients = useMemo(() => data.clients.map(enrichClient), [data.clients]);
+
   const filtered = useMemo(() => {
     const search = query.trim().toLowerCase();
 
-    return data.clients.filter((item) => {
-      if (mode === 'active' && deriveConnectivityState(item.activeStatus, item.onlineStatus, item.type) !== 'online') {
+    return enrichedClients.filter((item) => {
+      if (mode === 'active' && item.connectivity !== 'online') {
         return false;
       }
 
-      if (mode === 'static' && item.type === 'dynamic') {
+      if (mode === 'static' && item.client.type === 'dynamic') {
         return false;
       }
 
@@ -310,10 +326,9 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
         return true;
       }
 
-      const haystack = [item.ip, item.mac, item.hostname, item.iface].join(' ').toLowerCase();
-      return haystack.includes(search);
+      return item.searchText.includes(search);
     });
-  }, [data.clients, mode, query]);
+  }, [enrichedClients, mode, query]);
 
   const sortedClients = useMemo(() => {
     return [...filtered].sort((a, b) => {
@@ -322,9 +337,11 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
         return sortState.direction === 'asc' ? order : -order;
       }
 
-      return compareByDefaultOrder(a, b);
+      return compareByDefaultOrder(a.client, b.client);
     });
   }, [filtered, sortState]);
+
+  const visibleClients = useMemo(() => sortedClients.map((item) => item.client), [sortedClients]);
 
   const handleSort = useCallback((key: SortKey) => {
     setSortState((current) => {
@@ -511,7 +528,7 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
               </CardContent>
             </Card>
           ) : (
-            <ClientsTable clients={sortedClients} sortState={sortState} onSort={handleSort} />
+            <ClientsTable clients={visibleClients} sortState={sortState} onSort={handleSort} />
           )}
         </div>
 
@@ -530,13 +547,13 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
                 </div>
               </CardHeader>
               <CardContent className="p-0">
-                {sortedClients.length === 0 ? (
+                {visibleClients.length === 0 ? (
                   <div className="flex h-[520px] items-center justify-center border-2 border-dashed border-muted rounded-b-lg md:h-[620px]">
                     <p className="text-sm text-muted-foreground">No clients to display</p>
                   </div>
                 ) : (
                   <div className="h-[520px] md:h-[620px]">
-                    <TopologyGraph clients={sortedClients} />
+                    <TopologyGraph clients={visibleClients} />
                   </div>
                 )}
               </CardContent>

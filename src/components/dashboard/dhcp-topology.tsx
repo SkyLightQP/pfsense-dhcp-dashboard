@@ -112,7 +112,7 @@ function connectivityState(
   return deriveConnectivityState(activeStatus, onlineStatus, kind === 'root' ? undefined : kind);
 }
 
-function TopologyCardNode({ data }: NodeProps<TopologyNode>) {
+function TopologyCardNodeComponent({ data }: NodeProps<TopologyNode>) {
   const state = connectivityState(data.activeStatus, data.onlineStatus, data.kind);
   const hiddenHandleClass = '!h-2 !w-2 !border-0 !bg-transparent !opacity-0';
   const titleClass = cn(
@@ -166,6 +166,12 @@ function TopologyCardNode({ data }: NodeProps<TopologyNode>) {
     </div>
   );
 }
+
+const TopologyCardNode = memo(
+  TopologyCardNodeComponent,
+  (previous, next) => isSameTopologyNodeData(previous.data, next.data),
+);
+TopologyCardNode.displayName = 'TopologyCardNode';
 
 const nodeTypes = {
   topologyCard: TopologyCardNode,
