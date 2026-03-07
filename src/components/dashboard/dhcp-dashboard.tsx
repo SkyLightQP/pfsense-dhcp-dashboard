@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { ArrowDown, ArrowUp, ArrowUpDown, Clock3, RefreshCw } from 'lucide-react';
 import type { DashboardClient, DhcpDashboardData } from '@/src/types/dhcp';
-import { TopologyGraph } from '@/src/components/topology/topology-graph';
+import { deriveConnectivityState, type ConnectivityState } from '@/src/lib/dhcp/status';
 import { Alert, AlertDescription, AlertTitle } from '@/src/components/ui/alert';
 import { Badge } from '@/src/components/ui/badge';
 import { Button } from '@/src/components/ui/button';
@@ -25,7 +26,19 @@ const typeSortOrder: Record<DashboardClient['type'], number> = {
   static: 0,
   dynamic: 1,
 };
+const statusSortOrder: Record<ConnectivityState, number> = {
+  online: 0,
+  offline: 1,
+  unknown: 2,
+};
 const refreshIntervalStorageKey = 'pfsense-dashboard-refresh-interval';
+const TopologyGraph = dynamic(
+  () => import('@/src/components/topology/topology-graph').then((module) => module.TopologyGraph),
+  {
+    ssr: false,
+    loading: () => <Skeleton className="h-[520px] w-full rounded-b-lg md:h-[620px]" />,
+  },
+);
 
 const refreshIntervalOptions: Array<{ label: string; value: RefreshInterval }> = [
   { label: 'Off', value: 0 },
@@ -80,7 +93,14 @@ function compareBySortKey(a: DashboardClient, b: DashboardClient, key: SortKey):
   }
 
   if (key === 'status') {
-    return compareNullableString(a.onlineStatus, b.onlineStatus);
+    const left = deriveConnectivityState(a.activeStatus, a.onlineStatus, a.type);
+    const right = deriveConnectivityState(b.activeStatus, b.onlineStatus, b.type);
+    const order = statusSortOrder[left] - statusSortOrder[right];
+    if (order !== 0) {
+      return order;
+    }
+
+    return compareNullableString(a.activeStatus ?? a.onlineStatus, b.activeStatus ?? b.onlineStatus);
   }
 
   return compareNullableString(a[key], b[key]);
@@ -98,22 +118,26 @@ function TypeBadge({ type }: { type: DashboardClient['type'] }) {
   return <Badge variant="warning">static</Badge>;
 }
 
-function StatusBadge({ label }: { label: string | null }) {
-  if (!label) {
-    return <Badge>n/a</Badge>;
+function StatusBadge({
+  activeStatus,
+  onlineStatus,
+  clientType,
+}: {
+  activeStatus: string | null;
+  onlineStatus: string | null;
+  clientType: DashboardClient['type'];
+}) {
+  const state = deriveConnectivityState(activeStatus, onlineStatus, clientType);
+
+  if (state === 'online') {
+    return <Badge>Online</Badge>;
   }
 
-  const lower = label.toLowerCase();
-
-  if (lower === 'online' || lower === 'active') {
-    return <Badge variant="success">{label}</Badge>;
+  if (state === 'offline') {
+    return <Badge className="bg-muted-foreground/15 text-muted-foreground">Offline</Badge>;
   }
 
-  if (lower === 'offline' || lower === 'expired') {
-    return <Badge variant="danger">{label}</Badge>;
-  }
-
-  return <Badge>{label}</Badge>;
+  return <Badge>n/a</Badge>;
 }
 
 function MaskedMacAddress({ value }: { value: string | null }) {
@@ -238,7 +262,7 @@ function ClientsTable({
                   <TableCell>{item.iface ?? '-'}</TableCell>
                   <TableCell>{item.description ?? '-'}</TableCell>
                   <TableCell>
-                    <StatusBadge label={item.onlineStatus} />
+                    <StatusBadge activeStatus={item.activeStatus} onlineStatus={item.onlineStatus} clientType={item.type} />
                   </TableCell>
                   <TableCell>{item.leaseEnd ?? '-'}</TableCell>
                 </TableRow>
@@ -274,7 +298,7 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
     const search = query.trim().toLowerCase();
 
     return data.clients.filter((item) => {
-      if (mode === 'active' && item.activeStatus?.toLowerCase() !== 'active') {
+      if (mode === 'active' && deriveConnectivityState(item.activeStatus, item.onlineStatus, item.type) !== 'online') {
         return false;
       }
 

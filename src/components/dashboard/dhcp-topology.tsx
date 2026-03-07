@@ -17,6 +17,7 @@ import {
 import { Wifi, WifiOff } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import type { DashboardClient } from '@/src/types/dhcp';
+import { deriveConnectivityState } from '@/src/lib/dhcp/status';
 import { cn } from '@/src/lib/utils';
 
 type TopologyKind = 'root' | 'static' | 'dynamic';
@@ -26,6 +27,7 @@ type TopologyNodeData = {
   kind: TopologyKind;
   title: string;
   subtitle: string | null;
+  onlineStatus: string | null;
   activeStatus: string | null;
 };
 
@@ -82,6 +84,7 @@ function isSameTopologyNodeData(a: TopologyNodeData, b: TopologyNodeData): boole
     a.kind === b.kind &&
     a.title === b.title &&
     a.subtitle === b.subtitle &&
+    a.onlineStatus === b.onlineStatus &&
     a.activeStatus === b.activeStatus
   );
 }
@@ -101,16 +104,16 @@ function areTopologyEdgesEquivalent(a: Edge[], b: Edge[]): boolean {
   return true;
 }
 
-function connectivityState(activeStatus: string | null): 'online' | 'offline' | 'unknown' {
-  const raw = (activeStatus ?? '').trim().toLowerCase();
-  if (!raw) return 'unknown';
-  if (raw.includes('active') || raw.includes('up')) return 'online';
-  if (raw.includes('offline') || raw.includes('expired') || raw.includes('inactive') || raw.includes('down')) return 'offline';
-  return 'unknown';
+function connectivityState(
+  activeStatus: string | null,
+  onlineStatus: string | null,
+  kind: TopologyKind,
+): 'online' | 'offline' | 'unknown' {
+  return deriveConnectivityState(activeStatus, onlineStatus, kind === 'root' ? undefined : kind);
 }
 
 function TopologyCardNode({ data }: NodeProps<TopologyNode>) {
-  const state = connectivityState(data.activeStatus);
+  const state = connectivityState(data.activeStatus, data.onlineStatus, data.kind);
   const hiddenHandleClass = '!h-2 !w-2 !border-0 !bg-transparent !opacity-0';
   const titleClass = cn(
     'truncate text-xs font-semibold',
@@ -376,6 +379,7 @@ function buildTopology(
         kind: 'root',
         title: 'pfSense',
         subtitle: 'DHCP Server Root',
+        onlineStatus: 'online',
         activeStatus: 'active',
       },
     },
@@ -443,6 +447,7 @@ function buildTopology(
           kind,
           title: clientTitle(client),
           subtitle: clientSubtitle(client),
+          onlineStatus: client.onlineStatus,
           activeStatus: client.activeStatus,
         },
       });

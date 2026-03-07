@@ -5,6 +5,7 @@ import type {
   PfSenseLease,
   PfSenseStaticMapping,
 } from '@/src/types/dhcp';
+import { deriveConnectivityState } from '@/src/lib/dhcp/status';
 
 function normalizeMac(value: string | null | undefined): string | null {
   if (!value) {
@@ -54,7 +55,6 @@ export function mergeDhcpClients(leases: PfSenseLease[], staticMappings: PfSense
     }
 
     const type = mapping ? 'static' : 'dynamic';
-
     return {
       type,
       ip: lease.ip ?? mapping?.ipaddr ?? null,
@@ -79,7 +79,7 @@ export function mergeDhcpClients(leases: PfSenseLease[], staticMappings: PfSense
       leaseStart: null,
       leaseEnd: null,
       activeStatus: null,
-      onlineStatus: null,
+      onlineStatus: 'offline',
       description: mapping.description || null,
     });
   }
@@ -102,7 +102,7 @@ export function mergeDhcpClients(leases: PfSenseLease[], staticMappings: PfSense
 export function summarize(clients: DashboardClient[]): DashboardSummary {
   return {
     total: clients.length,
-    active: clients.filter((item) => item.activeStatus?.toLowerCase() === 'active').length,
+    active: clients.filter((item) => deriveConnectivityState(item.activeStatus, item.onlineStatus, item.type) === 'online').length,
     staticMappings: clients.filter((item) => item.type === 'static').length,
   };
 }
