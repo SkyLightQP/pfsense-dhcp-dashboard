@@ -20,6 +20,11 @@ describe('deriveConnectivityState', () => {
     expect(deriveConnectivityState(null, 'offline/v4', 'dynamic')).toBe('offline');
   });
 
+  it('prioritizes offline signal when mixed online and offline tokens exist', () => {
+    expect(deriveConnectivityState(null, 'up/down', 'dynamic')).toBe('offline');
+    expect(deriveConnectivityState('active expired', null, 'dynamic')).toBe('offline');
+  });
+
   it('defaults static clients without status to offline', () => {
     expect(deriveConnectivityState(null, null, 'static')).toBe('offline');
   });
