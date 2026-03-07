@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Clock3, RefreshCw } from 'lucide-react';
 import type { DashboardClient, DhcpDashboardData } from '@/src/types/dhcp';
+import { TopologyGraph } from '@/src/components/topology/topology-graph';
 import { Alert, AlertDescription, AlertTitle } from '@/src/components/ui/alert';
 import { Badge } from '@/src/components/ui/badge';
 import { Button } from '@/src/components/ui/button';
@@ -10,9 +11,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/src/components/ui/ca
 import { Input } from '@/src/components/ui/input';
 import { Skeleton } from '@/src/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/src/components/ui/table';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/src/components/ui/tabs';
+import { Tabs, TabsList, TabsTrigger } from '@/src/components/ui/tabs';
 
 type ViewMode = 'all' | 'active' | 'static';
+type DisplayMode = 'table' | 'topology';
 type RefreshInterval = 0 | 10 | 30 | 60 | 120;
 type SortKey = 'type' | 'ip' | 'mac' | 'hostname' | 'iface' | 'description' | 'status' | 'leaseEnd';
 type SortDirection = 'asc' | 'desc';
@@ -130,7 +132,7 @@ function MaskedMacAddress({ value }: { value: string | null }) {
 
 function SummaryCards({ data }: { data: DhcpDashboardData }) {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <Card>
         <CardHeader>
           <CardTitle className="text-sm text-muted-foreground">Total Clients</CardTitle>
@@ -145,14 +147,6 @@ function SummaryCards({ data }: { data: DhcpDashboardData }) {
         </CardHeader>
         <CardContent>
           <p className="text-3xl font-semibold">{data.summary.active}</p>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm text-muted-foreground">Online Devices</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-3xl font-semibold">{data.summary.online}</p>
         </CardContent>
       </Card>
       <Card>
@@ -267,6 +261,9 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
   const [error, setError] = useState<string | null>(initialError);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<ViewMode>('all');
+  const [displayMode, setDisplayMode] = useState<DisplayMode>('table');
+  // Lazy-init guard: defer topology mount until first time the tab is opened
+  const [topologyEverOpened, setTopologyEverOpened] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshInterval, setRefreshInterval] = useState<RefreshInterval>(30);
   const [sortState, setSortState] = useState<SortState>(defaultSortState);
@@ -428,17 +425,31 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
       <SummaryCards data={data} />
 
       <section className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <Tabs value={mode} onValueChange={(value) => setMode(value as ViewMode)}>
-            <TabsList>
-              <TabsTrigger value="all">All Clients</TabsTrigger>
-              <TabsTrigger value="active">Active Leases</TabsTrigger>
-              <TabsTrigger value="static">Static Mappings</TabsTrigger>
-            </TabsList>
-            <TabsContent value="all" />
-            <TabsContent value="active" />
-            <TabsContent value="static" />
-          </Tabs>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Tabs value={mode} onValueChange={(value) => setMode(value as ViewMode)}>
+              <TabsList>
+                <TabsTrigger value="all">All Clients</TabsTrigger>
+                <TabsTrigger value="active">Active Leases</TabsTrigger>
+                <TabsTrigger value="static">Static Mappings</TabsTrigger>
+              </TabsList>
+            </Tabs>
+
+            <Tabs
+              value={displayMode}
+              onValueChange={(value) => {
+                const next = value as DisplayMode;
+                if (next === 'topology') setTopologyEverOpened(true);
+                setDisplayMode(next);
+              }}
+            >
+              <TabsList>
+                <TabsTrigger value="table">Table</TabsTrigger>
+                <TabsTrigger value="topology">Topology</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <span className="text-xs font-medium text-muted-foreground" id="refresh-interval-label">
               Auto Refresh
@@ -465,17 +476,49 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
           </div>
         </div>
 
-        {refreshing ? (
-          <Card>
-            <CardContent className="space-y-3 pt-5">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </CardContent>
-          </Card>
-        ) : (
-          <ClientsTable clients={sortedClients} sortState={sortState} onSort={handleSort} />
-        )}
+        {/* Table panel — always mounted, hidden when topology is active */}
+        <div hidden={displayMode !== 'table'} id="panel-table" role="tabpanel" aria-label="Clients table">
+          {refreshing ? (
+            <Card>
+              <CardContent className="space-y-3 pt-5">
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+              </CardContent>
+            </Card>
+          ) : (
+            <ClientsTable clients={sortedClients} sortState={sortState} onSort={handleSort} />
+          )}
+        </div>
+
+        {/* Topology panel — lazy-mounted on first open, then kept alive via hidden */}
+        <div hidden={displayMode !== 'topology'} id="panel-topology" role="tabpanel" aria-label="Network topology">
+          {topologyEverOpened && (
+            <Card>
+              <CardHeader className="pb-3">
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-base">Network Topology</CardTitle>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="primary">Root</Badge>
+                    <Badge variant="warning">Static</Badge>
+                    <Badge>Dynamic</Badge>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="p-0">
+                {sortedClients.length === 0 ? (
+                  <div className="flex h-[520px] items-center justify-center border-2 border-dashed border-muted rounded-b-lg md:h-[620px]">
+                    <p className="text-sm text-muted-foreground">No clients to display</p>
+                  </div>
+                ) : (
+                  <div className="h-[520px] md:h-[620px]">
+                    <TopologyGraph clients={sortedClients} />
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </div>
       </section>
     </main>
   );

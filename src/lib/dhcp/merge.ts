@@ -103,7 +103,6 @@ export function summarize(clients: DashboardClient[]): DashboardSummary {
   return {
     total: clients.length,
     active: clients.filter((item) => item.activeStatus?.toLowerCase() === 'active').length,
-    online: clients.filter((item) => item.onlineStatus?.toLowerCase() === 'online').length,
     staticMappings: clients.filter((item) => item.type === 'static').length,
   };
 }

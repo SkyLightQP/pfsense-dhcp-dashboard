@@ -39,9 +39,19 @@ const apiEnvelope = <T extends z.ZodTypeAny>(inner: T) =>
   });
 
 export function parseLeases(payload: unknown): PfSenseLease[] {
-  return apiEnvelope(z.array(leaseSchema)).parse(payload).data as PfSenseLease[];
+  return apiEnvelope(z.array(leaseSchema))
+    .parse(payload)
+    .data.map(({ descr, ...lease }) => ({
+      ...lease,
+      description: descr,
+    }));
 }
 
 export function parseStaticMappings(payload: unknown): PfSenseStaticMapping[] {
-  return apiEnvelope(z.array(staticMappingSchema)).parse(payload).data as PfSenseStaticMapping[];
+  return apiEnvelope(z.array(staticMappingSchema))
+    .parse(payload)
+    .data.map(({ descr, ...mapping }) => ({
+      ...mapping,
+      description: descr,
+    }));
 }

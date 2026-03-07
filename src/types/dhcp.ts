@@ -36,7 +36,6 @@ export type DashboardClient = {
 export type DashboardSummary = {
   total: number;
   active: number;
-  online: number;
   staticMappings: number;
 };
 
@@ -45,3 +44,21 @@ export type DhcpDashboardData = {
   summary: DashboardSummary;
   generatedAt: string;
 };
+
+// ── Topology graph node data ───────────────────────────────────────────────
+
+export type RouterNodeData = {
+  label: string;
+};
+
+export type ClientNodeData = {
+  clientType: DashboardClientType;
+  ip: string | null;
+  mac: string | null;
+  hostname: string | null;
+  activeStatus: string | null;
+  description: string | null;
+  iface: string | null;
+};
+
+export type TopologyNodeData = RouterNodeData | ClientNodeData;

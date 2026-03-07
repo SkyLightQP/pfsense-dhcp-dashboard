@@ -10,7 +10,6 @@ function emptyDashboardData(): DhcpDashboardData {
     summary: {
       total: 0,
       active: 0,
-      online: 0,
       staticMappings: 0,
     },
     generatedAt: new Date().toISOString(),
