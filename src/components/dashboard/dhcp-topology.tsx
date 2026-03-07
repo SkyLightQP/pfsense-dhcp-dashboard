@@ -169,7 +169,11 @@ function TopologyCardNodeComponent({ data }: NodeProps<TopologyNode>) {
 
 const TopologyCardNode = memo(
   TopologyCardNodeComponent,
-  (previous, next) => isSameTopologyNodeData(previous.data, next.data),
+  (previous, next) => (
+    previous.selected === next.selected &&
+    previous.dragging === next.dragging &&
+    isSameTopologyNodeData(previous.data, next.data)
+  ),
 );
 TopologyCardNode.displayName = 'TopologyCardNode';
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { ArrowDown, ArrowUp, ArrowUpDown, Clock3, RefreshCw } from 'lucide-react';
 import type { DashboardClient, DhcpDashboardData } from '@/src/types/dhcp';
@@ -25,6 +25,7 @@ type EnrichedClient = {
   connectivity: ConnectivityState;
   searchText: string;
 };
+type RefreshErrorPayload = { error: string; requestId?: string };
 
 const defaultSortState: SortState = { key: 'type', direction: 'asc' };
 const typeSortOrder: Record<DashboardClient['type'], number> = {
@@ -55,6 +56,30 @@ const refreshIntervalOptions: Array<{ label: string; value: RefreshInterval }> =
 
 function isRefreshInterval(value: number): value is RefreshInterval {
   return refreshIntervalOptions.some((option) => option.value === value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isRefreshErrorPayload(value: unknown): value is RefreshErrorPayload {
+  return isRecord(value) && typeof value.error === 'string';
+}
+
+function isDhcpDashboardData(value: unknown): value is DhcpDashboardData {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  const summary = value.summary;
+  return (
+    Array.isArray(value.clients) &&
+    typeof value.generatedAt === 'string' &&
+    isRecord(summary) &&
+    typeof summary.total === 'number' &&
+    typeof summary.active === 'number' &&
+    typeof summary.staticMappings === 'number'
+  );
 }
 
 function compareNullableString(a: string | null, b: string | null): number {
@@ -96,7 +121,10 @@ function enrichClient(client: DashboardClient): EnrichedClient {
   return {
     client,
     connectivity: deriveConnectivityState(client.activeStatus, client.onlineStatus, client.type),
-    searchText: [client.ip, client.mac, client.hostname, client.iface].join(' ').toLowerCase(),
+    searchText: [client.ip, client.mac, client.hostname, client.iface]
+      .filter((value): value is string => Boolean(value))
+      .join(' ')
+      .toLowerCase(),
   };
 }
 
@@ -199,6 +227,35 @@ function SummaryCards({ data }: { data: DhcpDashboardData }) {
   );
 }
 
+function SortHead({
+  keyName,
+  label,
+  ariaSort,
+  onSort,
+  icon,
+}: {
+  keyName: SortKey;
+  label: string;
+  ariaSort: 'ascending' | 'descending' | 'none';
+  onSort: (key: SortKey) => void;
+  icon: ReactNode;
+}) {
+  return (
+    <TableHead aria-sort={ariaSort}>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => onSort(keyName)}
+        className="h-7 px-1 text-muted-foreground hover:text-foreground"
+        aria-label={`${label} sort`}
+      >
+        {label}
+        {icon}
+      </Button>
+    </TableHead>
+  );
+}
+
 function ClientsTable({
   clients,
   sortState,
@@ -208,36 +265,17 @@ function ClientsTable({
   sortState: SortState;
   onSort: (key: SortKey) => void;
 }) {
-  const iconFor = (key: SortKey) => {
-    if (sortState.key !== key) {
-      return <ArrowUpDown className="h-3.5 w-3.5" />;
-    }
+  const iconFor = (key: SortKey) => (sortState.key !== key
+    ? <ArrowUpDown className="h-3.5 w-3.5" />
+    : sortState.direction === 'asc'
+      ? <ArrowUp className="h-3.5 w-3.5" />
+      : <ArrowDown className="h-3.5 w-3.5" />);
 
-    return sortState.direction === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />;
-  };
-
-  const ariaSortFor = (key: SortKey): 'ascending' | 'descending' | 'none' => {
-    if (sortState.key !== key) {
-      return 'none';
-    }
-
-    return sortState.direction === 'asc' ? 'ascending' : 'descending';
-  };
-
-  const SortHead = ({ keyName, label }: { keyName: SortKey; label: string }) => (
-    <TableHead aria-sort={ariaSortFor(keyName)}>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => onSort(keyName)}
-        className="h-7 px-1 text-muted-foreground hover:text-foreground"
-        aria-label={`${label} sort`}
-      >
-        {label}
-        {iconFor(keyName)}
-      </Button>
-    </TableHead>
-  );
+  const ariaSortFor = (key: SortKey): 'ascending' | 'descending' | 'none' => (sortState.key !== key
+    ? 'none'
+    : sortState.direction === 'asc'
+      ? 'ascending'
+      : 'descending');
 
   return (
     <Card>
@@ -245,14 +283,44 @@ function ClientsTable({
         <Table>
           <TableHeader>
             <TableRow>
-              <SortHead keyName="type" label="Type" />
-              <SortHead keyName="ip" label="IP" />
-              <SortHead keyName="mac" label="MAC" />
-              <SortHead keyName="hostname" label="Hostname" />
-              <SortHead keyName="iface" label="Interface" />
-              <SortHead keyName="description" label="Description" />
-              <SortHead keyName="status" label="Status" />
-              <SortHead keyName="leaseEnd" label="Lease End" />
+              <SortHead keyName="type" label="Type" ariaSort={ariaSortFor('type')} onSort={onSort} icon={iconFor('type')} />
+              <SortHead keyName="ip" label="IP" ariaSort={ariaSortFor('ip')} onSort={onSort} icon={iconFor('ip')} />
+              <SortHead keyName="mac" label="MAC" ariaSort={ariaSortFor('mac')} onSort={onSort} icon={iconFor('mac')} />
+              <SortHead
+                keyName="hostname"
+                label="Hostname"
+                ariaSort={ariaSortFor('hostname')}
+                onSort={onSort}
+                icon={iconFor('hostname')}
+              />
+              <SortHead
+                keyName="iface"
+                label="Interface"
+                ariaSort={ariaSortFor('iface')}
+                onSort={onSort}
+                icon={iconFor('iface')}
+              />
+              <SortHead
+                keyName="description"
+                label="Description"
+                ariaSort={ariaSortFor('description')}
+                onSort={onSort}
+                icon={iconFor('description')}
+              />
+              <SortHead
+                keyName="status"
+                label="Status"
+                ariaSort={ariaSortFor('status')}
+                onSort={onSort}
+                icon={iconFor('status')}
+              />
+              <SortHead
+                keyName="leaseEnd"
+                label="Lease End"
+                ariaSort={ariaSortFor('leaseEnd')}
+                onSort={onSort}
+                icon={iconFor('leaseEnd')}
+              />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -368,10 +436,10 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
 
     try {
       const response = await fetch('/api/dhcp/clients', { cache: 'no-store' });
-      const payload = (await response.json()) as DhcpDashboardData | { error: string; requestId?: string };
+      const payload: unknown = await response.json();
 
       if (!response.ok) {
-        if ('error' in payload) {
+        if (isRefreshErrorPayload(payload)) {
           const requestIdPart = payload.requestId ? ` (requestId: ${payload.requestId})` : '';
           throw new Error(`${payload.error}${requestIdPart}`);
         }
@@ -379,7 +447,11 @@ export function DhcpDashboard({ initialData, initialError }: DashboardProps) {
         throw new Error('Failed to refresh dashboard');
       }
 
-      setData(payload as DhcpDashboardData);
+      if (!isDhcpDashboardData(payload)) {
+        throw new Error('Received malformed dashboard payload');
+      }
+
+      setData(payload);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown refresh error');
     } finally {

@@ -32,15 +32,11 @@ export function deriveConnectivityState(
   const onlineTokens = toTokenSet(onlineStatus);
   const activeTokens = toTokenSet(activeStatus);
 
-  if (hasAnyKeyword(onlineTokens, ONLINE_KEYWORDS)) {
-    return 'online';
-  }
-
   if (hasAnyKeyword(onlineTokens, OFFLINE_KEYWORDS)) {
     return 'offline';
   }
 
-  if (hasAnyKeyword(activeTokens, ACTIVE_KEYWORDS)) {
+  if (hasAnyKeyword(onlineTokens, ONLINE_KEYWORDS)) {
     return 'online';
   }
 
@@ -48,7 +44,11 @@ export function deriveConnectivityState(
     return 'offline';
   }
 
-  if (clientType === 'static') {
+  if (hasAnyKeyword(activeTokens, ACTIVE_KEYWORDS)) {
+    return 'online';
+  }
+
+  if (clientType === 'static' && onlineTokens.size === 0 && activeTokens.size === 0) {
     return 'offline';
   }
 
